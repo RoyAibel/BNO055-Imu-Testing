@@ -299,24 +299,25 @@ int16_t combineInt16(uint8_t lsb, uint8_t msb) {
 /**
  * @brief Reads and prints orientation, linear accel, and calibration data
  *
- * Euler register order:  [yaw] [roll] [pitch], 2 bytes each
+ * Quaternion order:      [w] [x] [y] [z], 2 bytes each
  * Linear accel order:    [x] [y] [z], 2 bytes each
  * Calibration byte:      [SYS:2] [GYR:2] [ACC:2] [MAG:2], 3 is fully calibrated
  *
  * @return true  Reads success, packet sent
  * @return false Any read fails
  *
- * @note Euler angles are in degrees and accel is in m/s^2 without gravity
+ * @note accel is in m/s^2 without gravity
  * @note t is in milliseconds since the ESP32 booted
  */
 bool readSensorData() {
-  uint8_t data[6];
+  uint8_t data[8];
   uint8_t calib = 0;
 
-  if (!bnoRead(REG_EULER, data, 6)) return false;
-  float yaw   = combineInt16(data[0], data[1]) / EULER_LSB_PER_DEG;
-  float roll  = combineInt16(data[2], data[3]) / EULER_LSB_PER_DEG;
-  float pitch = combineInt16(data[4], data[5]) / EULER_LSB_PER_DEG;
+  if (!bnoRead(REG_QUAT, data, 8)) return false;
+  float qw = combineInt16(data[0], data[1]) / QUAT_LSB;
+  float qx = combineInt16(data[2], data[3]) / QUAT_LSB;
+  float qy = combineInt16(data[4], data[5]) / QUAT_LSB;
+  float qz = combineInt16(data[6], data[7]) / QUAT_LSB;
 
   if (!bnoRead(REG_LIN_ACCEL, data, 6)) return false;
   float ax = combineInt16(data[0], data[1]) / ACCEL_LSB_PER_MS2;
@@ -326,8 +327,8 @@ bool readSensorData() {
   if (!bnoRead(REG_CALIB_STAT, &calib, 1)) return false;
 
   Serial.printf(
-    "{\"t\":%lu,\"pitch\":%.2f,\"yaw\":%.2f,\"roll\":%.2f,\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,\"cal\":[%d,%d,%d,%d]}\n",
-    millis(), pitch, yaw, roll, ax, ay, az,
+    "{\"t\":%lu,\"qw\":%.4f,\"qx\":%.4f,\"qy\":%.4f,\"qz\":%.4f,\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,\"cal\":[%d,%d,%d,%d]}\n",
+    millis(), qw, qx, qy, qz, ax, ay, az,
     (calib >> 6) & 3, (calib >> 4) & 3, (calib >> 2) & 3, calib & 3
   );
   return true;

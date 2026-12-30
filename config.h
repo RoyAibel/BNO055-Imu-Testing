@@ -44,7 +44,7 @@ constexpr uint8_t REG_PWR_MODE = 0x3E;
 // BNO055 data registers
 constexpr uint8_t REG_ACCEL      = 0x08;  // x, y, z
 constexpr uint8_t REG_LIN_ACCEL  = 0x28;  // x, y, z
-constexpr uint8_t REG_EULER      = 0x1A;  // yaw, roll, pitch
+constexpr uint8_t REG_QUAT       = 0x20;  // w, x, y, z
 constexpr uint8_t REG_CALIB_STAT = 0x35;  // sys, gyr, acc, mag
 
 // BNO055 status registers
@@ -58,10 +58,10 @@ constexpr uint8_t MODE_NDOF   = 0x0C;
 // BNO055 register values
 constexpr uint8_t PAGE_0        = 0x00;
 constexpr uint8_t PWR_NORMAL    = 0x00;
-constexpr uint8_t UNITS_DEFAULT = 0x00;  // degrees, m/s^2
+constexpr uint8_t UNITS_DEFAULT = 0x00;  // m/s^2
 
 // Sensor scale factors
-constexpr float EULER_LSB_PER_DEG = 16.0f;
+constexpr float QUAT_LSB          = 16384.0f;
 constexpr float ACCEL_LSB_PER_MS2 = 100.0f;
 
 // BNO055 hardware reset

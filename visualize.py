@@ -20,6 +20,8 @@ COLORS = ("#ff6b6b", "#4ecdc4", "#ffe66d")
 ARROW_SCALE = 0.05
 SKY = 6
 
+DAMPING = 0.35
+
 def find_port():
     """
     @brief Finds the serial port that the ESP32 is connected to
@@ -31,20 +33,28 @@ def find_port():
             return p.device
     sys.exit("Device not found")
 
-def rotation(yaw, pitch, roll):
+def rotation(w, x, y, z):
     """
-    @brief Builds a rotation matrix from the sensors Euler angles
-
-    Order: Roll -> Pitch -> Yaw
-
-    @note Pitch is flipped to match the direction of the onscreen model
-    TODO: Maybe switch to quaternions
+    @brief Builds a rotation matrix from the sensors quaternion (basically black magic)
     """
-    y, p, r = np.radians([yaw, -pitch, roll])
-    rZ = np.array([[np.cos(y), -np.sin(y), 0], [np.sin(y), np.cos(y), 0], [0, 0, 1]])
-    rX = np.array([[1, 0, 0], [0, np.cos(p), -np.sin(p)], [0, np.sin(p), np.cos(p)]])
-    rY = np.array([[np.cos(r), 0, np.sin(r)], [0, 1, 0], [-np.sin(r), 0, np.cos(r)]])
-    return rZ @ rX @ rY
+    n = np.linalg.norm([w, x, y, z])
+    if n == 0:
+        raise ValueError("Orientation not found")
+    w, x, y, z = np.array([w, x, y, z]) / n
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+
+def euler(R):
+    """
+    @brief Converts a rotation matrix to euler angles (in degrees)
+
+    @return pitch, yaw, roll
+    """
+    pitch = np.arcsin(np.clip(R[2, 1], -1, 1))
+    yaw = np.arctan2(R[0, 1], R[1, 1])
+    roll = np.arctan2(-R[2, 0], R[2, 2])
+    return np.degrees(pitch), np.degrees(yaw) % 360, np.degrees(roll)
 
 def face(name, z):
     """
@@ -123,6 +133,7 @@ class Window(QtWidgets.QWidget):
         dt = 0 if self.last_t is None else max(t - self.last_t, 0)
         self.last_t = t
         self.vel += R @ acc * dt
+        self.vel *= DAMPING ** dt
         self.pos += self.vel * dt
 
     def draw(self, R, acc):
@@ -149,7 +160,8 @@ class Window(QtWidgets.QWidget):
         while self.ser.in_waiting:
             try:
                 pkt = json.loads(self.ser.readline())
-                R = rotation(pkt["yaw"], pkt["pitch"], pkt["roll"])
+                R = rotation(pkt["qw"], pkt["qx"], pkt["qy"], pkt["qz"])
+                pkt.update(zip(ANGLES, euler(R)))
                 acc = np.array([pkt[n] for n in ACCELS])
                 t = pkt["t"] / 1000
                 sys_cal, gyro, accel, mag = pkt["cal"]
