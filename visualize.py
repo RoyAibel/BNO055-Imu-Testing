@@ -18,7 +18,8 @@ ANGLES = ("pitch", "yaw", "roll")
 ACCELS = ("ax", "ay", "az")
 COLORS = ("#ff6b6b", "#4ecdc4", "#ffe66d")
 ARROW_SCALE = 0.05
-SKY = 6
+INCH = 0.0254
+BOARD_WIDTH = 0.03
 
 DAMPING = 0.35
 
@@ -35,7 +36,7 @@ def find_port():
 
 def rotation(w, x, y, z):
     """
-    @brief Builds a rotation matrix from the sensors quaternion (basically black magic)
+    @brief Builds a rotation matrix from the sensor's quaternion
     """
     n = np.linalg.norm([w, x, y, z])
     if n == 0:
@@ -47,7 +48,7 @@ def rotation(w, x, y, z):
 
 def euler(R):
     """
-    @brief Converts a rotation matrix to euler angles (in degrees)
+    @brief Converts a rotation matrix to Euler angles in degrees
 
     @return pitch, yaw, roll
     """
@@ -63,7 +64,7 @@ def face(name, z):
     @param name  Image file name
     @param z     Tiny offset to counteract z-fighting
 
-    @return The image item and the matrix that centers it
+    @return The image item and the matrix that centres it
     """
     img = Image.open(IMAGES / name).convert("RGBA")
     img.thumbnail((512, 512))
@@ -73,9 +74,33 @@ def face(name, z):
     pixels = np.ascontiguousarray(pixels.transpose(1, 0, 2))
 
     w, h = pixels.shape[:2]
-    s = 0.3 / w
-    local = np.array([[s, 0, 0, -0.15], [0, s, 0, -h * s / 2], [0, 0, 1, z], [0, 0, 0, 1]])
+    s = BOARD_WIDTH / w
+    local = np.array([[s, 0, 0, -BOARD_WIDTH / 2], [0, s, 0, -h * s / 2], [0, 0, 1, z], [0, 0, 0, 1]])
+
+    a = np.pi
+    spin = np.array([[np.cos(a), -np.sin(a), 0, 0], [np.sin(a), np.cos(a), 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+    local = np.diag([1, 1, 1, 1]) @ spin @ local
     return gl.GLImageItem(pixels, smooth=True, glOptions="opaque"), local
+
+    return gl.GLImageItem(pixels, smooth=True, glOptions="opaque"), local
+
+def plane(corners, color):
+    """
+    @brief Builds a plane
+    """
+    return gl.GLMeshItem(vertexes=np.array(corners) * INCH, faces=np.array([[0, 1, 2], [0, 2, 3]]),
+                         color=color, smooth=False)
+
+def scene():
+    """
+    @brief Sets up the prop meshes
+
+    @return Table, laptop base and screen planes
+    """
+    table = plane([[-12, -12, -0.2], [30, -12, -0.2], [30, 12, -0.2], [-12, 12, -0.2]], (0.82, 0.71, 0.55, 1))
+    base = plane([[7, -5, -0.1], [21, -5, -0.1], [21, 5, -0.1], [7, 5, -0.1]], (0.35, 0.35, 0.37, 1))
+    screen = plane([[7, 5, 0], [21, 5, 0], [21, 5, 10], [7, 5, 10]], (0.45, 0.45, 0.47, 1))
+    return table, base, screen
 
 class Window(QtWidgets.QWidget):
     # Possibly a minefield
@@ -99,12 +124,14 @@ class Window(QtWidgets.QWidget):
                 self.curves[name] = plot.plot(pen=pg.mkPen(color, width=2), name=name)
 
         self.view = gl.GLViewWidget()
-        self.view.setCameraPosition(distance=1.8, elevation=22, azimuth=-60)
-        self.sky = np.random.uniform(-SKY, SKY, (1500, 3))
-        self.stars = gl.GLScatterPlotItem(pos=self.sky, color=(1, 1, 1, 0.35), size=2)
-        self.view.addItem(self.stars)
+        self.view.setCameraPosition(distance=0.4, elevation=30, azimuth=-90)
+        self.view.setBackgroundColor((60, 65, 75))
+        self.scene = scene()
+        for item in self.scene:
+            self.view.addItem(item)
+        self.align = True
         axes = gl.GLAxisItem()
-        axes.setSize(0.5, 0.5, 0.5)
+        axes.setSize(0.05, 0.05, 0.05)
         self.view.addItem(axes)
         self.faces = [face("Top.png", 0.001), face("Bottom.png", -0.001)]
         for item, _ in self.faces:
@@ -125,6 +152,7 @@ class Window(QtWidgets.QWidget):
         if e.key() == QtCore.Qt.Key.Key_R:
             self.pos[:] = 0
             self.vel[:] = 0
+            self.align = True
 
     def move(self, R, acc, t):
         """
@@ -133,15 +161,22 @@ class Window(QtWidgets.QWidget):
         dt = 0 if self.last_t is None else max(t - self.last_t, 0)
         self.last_t = t
         self.vel += R @ acc * dt
-        self.vel *= DAMPING ** dt
         self.pos += self.vel * dt
+
+    def face_scene(self, R):
+        """
+        @brief Orients the props to match the boards starting heading
+        """
+        heading = np.degrees(np.arctan2(R[1, 0], R[0, 0]))
+        for item in self.scene:
+            item.resetTransform()
+            item.rotate(heading, 0, 0, 1)
+        self.view.setCameraPosition(azimuth=heading - 90)
+        self.align = False
 
     def draw(self, R, acc):
         """
         @brief Draws the board and accel arrow and then moves the camera with them
-
-        @note Stars keep movement visible while the camera follows the board for rotation
-              ... and they look pretty damn cool
         """
         world = np.eye(4)
         world[:3, :3] = R
@@ -149,14 +184,14 @@ class Window(QtWidgets.QWidget):
         for item, local in self.faces:
             item.setTransform(pg.Transform3D(*(world @ local).flatten().tolist()))
         self.arrow.setData(pos=np.array([self.pos, self.pos + R @ acc * ARROW_SCALE]))
-        self.stars.setData(pos=(self.sky - self.pos + SKY) % (2 * SKY) - SKY + self.pos)
         self.view.opts["center"] = pg.Vector(*self.pos.tolist())
         self.view.update()
 
     def tick(self):
         """
-        @brief Reads every packet waiting on the serial port
+        @brief Reads every packet waiting on the serial port, then draws once
         """
+        latest = None
         while self.ser.in_waiting:
             try:
                 pkt = json.loads(self.ser.readline())
@@ -170,13 +205,20 @@ class Window(QtWidgets.QWidget):
             except (ValueError, KeyError, TypeError):
                 continue
 
+            if self.align:
+                self.face_scene(R)
             self.move(R, acc, t)
-            self.draw(R, acc)
-            for name, curve in self.curves.items():
-                curve.setData(self.data[name])
-            x, y, z = self.pos
-            self.angle_plot.setTitle(f"Calibration  Sys {sys_cal}  Gyro {gyro}  Accel {accel}  Mag {mag}")
-            self.accel_plot.setTitle(f"Linear accel (m/s²)   position {x:.2f}, {y:.2f}, {z:.2f} m")
+            latest = R, acc, (sys_cal, gyro, accel, mag)
+
+        if latest is None:
+            return
+        R, acc, (sys_cal, gyro, accel, mag) = latest
+        self.draw(R, acc)
+        for name, curve in self.curves.items():
+            curve.setData(self.data[name])
+        x, y, z = self.pos
+        self.angle_plot.setTitle(f"Calibration  Sys {sys_cal}  Gyro {gyro}  Accel {accel}  Mag {mag}")
+        self.accel_plot.setTitle(f"Linear accel (m/s²)   position {x:.2f}, {y:.2f}, {z:.2f} m")
 
 def main():
     ser = serial.Serial(find_port(), 115200, timeout=0.1)

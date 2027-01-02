@@ -324,6 +324,17 @@ bool readSensorData() {
   float ay = combineInt16(data[2], data[3]) / ACCEL_LSB_PER_MS2;
   float az = combineInt16(data[4], data[5]) / ACCEL_LSB_PER_MS2;
 
+  if (!bnoRead(REG_GYRO, data, 6)) return false;
+  float gx = combineInt16(data[0], data[1]) / GYRO_LSB_PER_DPS;
+  float gy = combineInt16(data[2], data[3]) / GYRO_LSB_PER_DPS;
+  float gz = combineInt16(data[4], data[5]) / GYRO_LSB_PER_DPS;
+
+  float acc[3] = {ax, ay, az};
+  removeBias(acc, sqrtf(gx * gx + gy * gy + gz * gz));
+  ax = acc[0];
+  ay = acc[1];
+  az = acc[2];
+
   if (!bnoRead(REG_CALIB_STAT, &calib, 1)) return false;
 
   Serial.printf(
@@ -332,6 +343,32 @@ bool readSensorData() {
     (calib >> 6) & 3, (calib >> 4) & 3, (calib >> 2) & 3, calib & 3
   );
   return true;
+}
+
+/**
+ * @brief Learns the accel bias while still and removes it
+ *
+ * @param acc Linear accel [x, y, z], corrected in place
+ * @param rate Gyro magnitude in deg/s
+ */
+void removeBias(float acc[3], float rate) {
+  static float bias[3] = {0};
+  static float last[3] = {0};
+  static uint8_t stillCount = 0;
+
+  bool still = rate < STILL_GYRO_DPS;
+  for (int i = 0; i < 3; i++) {
+    still = still && fabsf(acc[i] - last[i]) < STILL_ACCEL_STEP && fabsf(acc[i]) < MAX_BIAS;
+    last[i] = acc[i];
+  }
+
+  if (!still) stillCount = 0;
+  else if (stillCount < STILL_SAMPLES) stillCount++;
+
+  for (int i = 0; i < 3; i++) {
+    if (stillCount >= STILL_SAMPLES) bias[i] += BIAS_ALPHA * (acc[i] - bias[i]);
+    acc[i] -= bias[i];
+  }
 }
 
 /**
